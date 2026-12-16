@@ -1,0 +1,107 @@
+<style>
+#manager{width:min(690px,96%);max-height:90vh;overflow:auto}
+#manager p,#feedback{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#manager .flex{flex-wrap:wrap}
+#manager input,#manager select{font:inherit;font-size:14px;min-width:0;padding:10px;border:1px solid #dadbea;border-radius:9px;background:white}
+#manager button{font-size:13px;padding:9px}
+#newAccount{padding:15px;background:#f5f5fc;border-radius:14px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#feedback{color:#5636c4;margin:12px 0}
+.accountRow{border-top:1px solid #ececf5;padding:14px 0}
+.accountRow strong{overflow-wrap:anywhere}
+.accountRow button{background:#f2f1ff;color:#5844c7}
+.accountRow .remove{background:#fff3f4;color:#ac3040}
+.accountRow .flex{gap:6px;margin-top:8px}
+#account{max-width:245px}
+</style>
+<dialog id="manager">
+<div class="flex"><h2>API 密钥管理</h2><button id="dismiss" class="right">关闭</button></div>
+<p>默认密钥在下次启动时使用。朗读或试听只会使用主页面所选的密钥。其他服务商目前仅支持保存。</p>
+<form id="newAccount" autocomplete="off">
+<select id="provider" aria-label="服务商"><option>ElevenLabs</option><option>OpenAI</option><option>Google Cloud</option><option>Azure</option><option>其他</option></select>
+<input id="nickname" placeholder="名称，如个人主账号" maxlength="40" required aria-label="密钥名称">
+<input id="newSecret" type="password" autocomplete="new-password" required placeholder="粘贴 API Key" aria-label="新密钥" style="grid-column:1/-1">
+<select id="storage" aria-label="保存位置"><option value="keychain">Mac 钥匙串（推荐）</option><option value="file">本机文件（明文）</option></select>
+<button class="primary">添加密钥</button>
+</form>
+<div id="feedback" role="status"></div>
+<div id="records"></div>
+<p>“测试连接与额度”只查询 ElevenLabs 订阅信息，不生成音频。需 User → Read 权限。账户额度与单个密钥的用量上限可能不同。删除本地记录不会撤销服务商密钥。</p>
+</dialog>
+<script>
+const picker=$('#account'),manager=$('#manager'),feedback=$('#feedback')
+let accounts=[]
+const storageLabels={keychain:'Mac 钥匙串',file:'本机明文文件',user:'旧版用户配置',project:'旧项目配置已停用，请重新添加至钥匙串'}
+function useAccount(uid){
+ if(uid!==picker.value){picker.value=uid;primary.onchange()}
+}
+function showAccounts(rows,action,id){
+ const previous=picker.value
+ accounts=rows
+ const enabled=rows.filter(r=>r.enabled&&r.provider==='ElevenLabs')
+ picker.replaceChildren(new Option('仅用缓存（不扣费）',''))
+ for(const r of enabled)picker.add(new Option(r.name+(r.default?' · 默认':''),r.id))
+ picker.value=action==='list'?enabled.find(r=>r.default)?.id||'':previous
+ if(action==='add'&&rows.at(-1)?.provider==='ElevenLabs'&&enabled.length===1)picker.value=rows.at(-1).id
+ if(!picker.value)picker.value=''
+ if(action!=='list'&&previous!==picker.value)primary.onchange()
+ const box=$('#records');box.replaceChildren()
+ if(!rows.length)box.textContent='暂无密钥。可先使用系统语音。'
+ for(const r of rows){
+  const item=document.createElement('div'),title=document.createElement('strong'),meta=document.createElement('small'),bar=document.createElement('div')
+  item.className='accountRow';bar.className='flex'
+  title.textContent=r.name+(r.default?' · 默认':'')+(r.id===picker.value?' · 当前':'')+(!r.enabled?' · 已禁用':'')
+  meta.textContent=r.provider+'　'+storageLabels[r.storage]
+  function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;bar.append(b);return b}
+  if(r.enabled&&r.provider==='ElevenLabs'){
+   if(picker.value!==r.id)button('立即使用',()=>{useAccount(r.id);manager.close()})
+   button('测试连接与额度',()=>manage('balance',{id:r.id}))
+  }
+  if(r.enabled&&!r.default)button('设为默认',()=>manage('default',{id:r.id}))
+  button('改名',()=>{const name=prompt('新名称',r.name);if(name)manage('rename',{id:r.id,name})})
+  if(r.storage!=='project')button(r.enabled?'禁用':'启用',()=>manage('toggle',{id:r.id}))
+  button('删除',()=>{
+   const note=r.id==='legacy'?'仅移除引用，原 config.json 仍保留。':'将删除此设备保存的密钥，无法恢复。'
+   if(confirm('删除「'+r.name+'」？'+note))manage('delete',{id:r.id})
+  }).className='remove'
+  item.append(title,meta,bar);box.append(item)
+ }
+}
+async function manage(action,fields={}){
+ feedback.textContent='处理中…'
+ const controls=manager.querySelectorAll('button:not(#dismiss)')
+ controls.forEach(b=>b.disabled=true)
+ try{
+  const res=await post('/accounts',{action,...fields})
+  if(!res.ok){
+   const detail=await res.text()
+   if(action==='balance'&&[401,403].includes(res.status))throw Error('请核对密钥与 User → Read 权限。查询失败不代表朗读不可用。 '+detail)
+   throw Error(detail||'操作失败，请检查本地服务。')
+  }
+  const data=await res.json()
+  if(action==='balance'){
+   const name=accounts.find(r=>r.id===fields.id)?.name||''
+   const available=Number.isFinite(data.character_limit)&&Number.isFinite(data.character_count)
+   feedback.textContent=name+' · 连接成功 · '+(data.tier||'')+(available?' · 账户剩余 '+(data.character_limit-data.character_count).toLocaleString()+' / '+data.character_limit.toLocaleString()+' credits':' · 暂无额度数据')
+   return
+  }
+  showAccounts(data,action,fields.id)
+  if(action==='add')$('#newAccount').reset()
+  feedback.textContent=action==='list'?'':action==='default'?'已设置下次启动的默认密钥。':'已更新。'
+ }catch(e){feedback.textContent=e.message;if(action==='list')$('#error').textContent='密钥列表加载失败，请检查本地配置。'}
+ finally{controls.forEach(b=>b.disabled=false)}
+}
+$('#newAccount').onsubmit=e=>{
+ e.preventDefault()
+ manage('add',{name:$('#nickname').value,provider:$('#provider').value,key:$('#newSecret').value,storage:$('#storage').value})
+ $('#newSecret').value=''
+}
+picker.onchange=()=>primary.onchange()
+$('#manageKeys').onclick=()=>{
+ if(state==='播放中')$('#play').click()
+ showAccounts(accounts,'refresh')
+ manager.showModal()
+}
+$('#dismiss').onclick=()=>manager.close()
+manager.onclose=()=>{$('#newSecret').value='';feedback.textContent=''}
+const accountsReady=manage('list')
+</script>
