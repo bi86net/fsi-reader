@@ -15,7 +15,7 @@
 </style>
 <dialog id="manager">
 <div class="flex"><h2>API 密钥管理</h2><button id="dismiss" class="right">关闭</button></div>
-<p>默认密钥在下次启动时使用。朗读或试听只会使用主页面所选的密钥。其他服务商目前仅支持保存。</p>
+<p>下次启动沿用上次选择。设为默认会同时切换当前密钥。朗读或试听只会使用主页面所选的密钥。其他服务商目前仅支持保存。</p>
 <form id="newAccount" autocomplete="off">
 <select id="provider" aria-label="服务商"><option>ElevenLabs</option><option>OpenAI</option><option>Google Cloud</option><option>Azure</option><option>其他</option></select>
 <input id="nickname" placeholder="名称，如个人主账号" maxlength="40" required aria-label="密钥名称">
@@ -42,6 +42,7 @@ function showAccounts(rows,action,id){
  for(const r of enabled)picker.add(new Option(r.name+(r.default?' · 默认':''),r.id))
  picker.value=action==='list'?enabled.find(r=>r.default)?.id||'':previous
  if(action==='add'&&rows.at(-1)?.provider==='ElevenLabs'&&enabled.length===1)picker.value=rows.at(-1).id
+ if(action==='default'&&enabled.some(r=>r.id===id))picker.value=id
  if(!picker.value)picker.value=''
  if(action!=='list'&&previous!==picker.value)primary.onchange()
  const box=$('#records');box.replaceChildren()
@@ -86,7 +87,7 @@ async function manage(action,fields={}){
   }
   showAccounts(data,action,fields.id)
   if(action==='add')$('#newAccount').reset()
-  feedback.textContent=action==='list'?'':action==='default'?'已设置下次启动的默认密钥。':'已更新。'
+  feedback.textContent=action==='list'?'':action==='default'?'已设置默认密钥。':'已更新。'
  }catch(e){feedback.textContent=e.message;if(action==='list')$('#error').textContent='密钥列表加载失败，请检查本地配置。'}
  finally{controls.forEach(b=>b.disabled=false)}
 }
@@ -103,5 +104,11 @@ $('#manageKeys').onclick=()=>{
 }
 $('#dismiss').onclick=()=>manager.close()
 manager.onclose=()=>{$('#newSecret').value='';feedback.textContent=''}
+document.querySelector('main').inert=true
+document.querySelector('header').inert=true
 const accountsReady=manage('list')
+Promise.all([accountsReady,loadLibrary(false)]).finally(()=>{
+ document.querySelector('main').inert=false
+ document.querySelector('header').inert=false
+})
 </script>

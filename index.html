@@ -35,7 +35,7 @@ for(let j=0;j<45;j++)$('#wave').innerHTML+='<i style="height:'+(8+Math.abs(Math.
 let list=[["Good morning. How are you?","早上好，你好吗？"],["I'm fine, thank you. And you?","我很好，谢谢。你呢？"],["Nice to meet you.","很高兴认识你。"],["Where are you from?","你来自哪里？"],["I'm from Shanghai.","我来自上海。"],["How long have you been here?","你来这里多久了？"],["I've been here for two weeks.","我来这里两周了。"],["See you tomorrow!","明天见！"]]
 list=SAVED_LIST||list
 function post(path,data){
- return fetch(path,{method:'POST',headers:{'X-FSI':'SESSION_TOKEN','Content-Type':'application/json'},body:JSON.stringify(data)})
+ return fetch(path,{keepalive:['/playback','/preferences'].includes(path),method:'POST',headers:{'X-FSI':'SESSION_TOKEN','Content-Type':'application/json'},body:JSON.stringify(data)})
 }
 const chinese=$('#chinese'),zhMode=$('#zhMode')
 let translated=false,englishPending=false
@@ -43,8 +43,21 @@ let phase='en'
 const times=$('#times')
 let round=1,i=0,state='准备播放',loop=false,hidden=false,token=0,timer,utter
 const synth=window.speechSynthesis,article=$('article'),dialog=$('dialog'),input=$('textarea')
+let restored=false,previousPlayback='',lastStart=1
+function rememberPlayback(){
+ if(!restored)return
+ if(startAt.validity.valid&&Number.isInteger(startAt.valueAsNumber))lastStart=startAt.valueAsNumber
+ const data={model:$('#model').value,rate:$('#rate').value,account:picker.value,
+             hidden,loop,position:i+1,start:lastStart}
+ const snapshot=JSON.stringify(data)
+ if(snapshot===previousPlayback)return
+ previousPlayback=snapshot
+ writes=writes.then(()=>post('/playback',data)).then(r=>{if(!r.ok)throw Error()}).catch(()=>{
+  previousPlayback='';$('#error').textContent='播放设置保存失败，请刷新后检查密钥选择。'
+ })
+}
 const startAt=$('#startAt')
-startAt.oninput=()=>startAt.setCustomValidity('')
+startAt.oninput=()=>{startAt.setCustomValidity('');rememberPlayback()}
 startAt.onfocus=()=>startAt.select()
 $('#jump').onsubmit=event=>{
  event.preventDefault()
@@ -70,6 +83,7 @@ row.lastChild.onclick=()=>{loop=!(loop&&i===n);if(loop)start(n);else render()}
 article.append(row)
 });render()}
 function render(){
+rememberPlayback()
 let playing=state==='播放中'
 $('#status').textContent=loading&&playing?'正在加载音频…':playing&&phase==='zh'?'中文朗读':state;$('#count').textContent=(i+1)+' / '+list.length
 $('#round').textContent=loop?'无限循环':Number(times.value)>1?'第 '+round+' / '+times.value+' 遍':''
@@ -192,7 +206,7 @@ else if(state==='已暂停'){state='播放中';if(utter)synth.resume();else if(a
 else return start(state==='播放完毕'?0:i);render()}
 $('#prev').onclick=()=>start(i-1);$('#next').onclick=()=>start(i+1)
 $('#loop').onclick=()=>{loop=!loop;render()}
-$('#rate').onchange=()=>{if(audio)audio.playbackRate=parseFloat($('#rate').value);else if(!cloud()&&state==='播放中'&&phase==='en')start(i,round,true)}
+$('#rate').onchange=()=>{rememberPlayback();if(audio)audio.playbackRate=parseFloat($('#rate').value);else if(!cloud()&&state==='播放中'&&phase==='en')start(i,round,true)}
 $('#hide').onclick=()=>{hidden=!hidden;$('#hide').innerHTML=icon('eye')+(hidden?'显示翻译':'隐藏翻译');build()}
 $('#edit').onclick=()=>{if(state==='播放中')$('#play').click();input.value=list.map(a=>a.join('  ')).join('\n');$('#warning').textContent='';dialog.showModal();input.select()}
 $('#clear').onclick=()=>{input.value='';input.focus()};$('#cancel').onclick=()=>dialog.close()
@@ -304,6 +318,25 @@ async function loadLibrary(sync){
  }
  if(!sync&&data.prefs.times){times.value=String(data.prefs.times);render()}
  populate(data.items,sync?{selected:primary.value,second:second.value,stars:[...stars]}:data.prefs)
+ if(!sync){
+  await accountsReady
+  const saved=data.playback||{}
+  for(const name of ['model','rate']){
+   const select=$('#'+name)
+   if([...select.options].some(o=>o.value===saved[name]))select.value=saved[name]
+  }
+  if(typeof saved.account==='string'){
+   picker.value=[...picker.options].some(o=>o.value===saved.account)?saved.account:''
+  }
+  i=saved.position>=1&&saved.position<=list.length?saved.position-1:0
+  startAt.value=saved.start>=1&&saved.start<=list.length?saved.start:1
+  loop=saved.loop===true
+  hidden=saved.hidden===true
+  $('#hide').innerHTML=icon('eye')+(hidden?'显示翻译':'隐藏翻译')
+  $('#browse').disabled=primary.disabled=picker.disabled=!cloud()
+  build()
+  restored=true
+ }
  if(sync)notice.textContent='已同步 '+people.filter(v=>v.synced).length+' 个账户声音'
  }catch(e){notice.textContent=e.message}
  finally{$('#sync').disabled=false}
@@ -332,6 +365,5 @@ times.onchange=()=>{
  if(state==='播放完毕'){state='准备播放';i=0;round=1}
  render();persist()
 }
-loadLibrary(false)
 </script>
 <!--ACCOUNTS--></html>

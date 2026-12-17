@@ -144,6 +144,19 @@ class Reader(BaseHTTPRequestHandler):
                         ("character_count", "character_limit", "tier")}).encode(), "application/json")
                 rows = self.server.accounts.manage(obj)
                 return self.reply(200, json.dumps(rows).encode(), "application/json")
+            session = DATA / "playback.json"
+            if self.path == "/playback":
+                if (obj.get("model") not in ("system", "eleven_v4", "eleven_v4_turbo",
+                                            "eleven_flash_v2_5", "eleven_multilingual_v2")
+                        or obj.get("rate") not in ("0.5×", "0.75×", "1.0×", "1.25×", "1.5×")
+                        or any(type(obj[k]) is not bool for k in ("hidden", "loop"))
+                        or any(type(obj[k]) is not int or obj[k] < 1 for k in ("position", "start"))
+                        or obj["account"] not in [""] + [r["id"] for r in self.server.accounts.rows()
+                                                        if r["provider"] == "ElevenLabs" and r["enabled"]]):
+                    return self.reply(400)
+                fields = ("model", "rate", "account", "hidden", "loop", "position", "start")
+                save(session, json.dumps({k: obj[k] for k in fields}).encode())
+                return self.reply(204)
             prefs = DATA / "preferences.json"
             if self.path == "/preferences":
                 if not (voices.valid(obj["selected"]) and
@@ -171,6 +184,7 @@ class Reader(BaseHTTPRequestHandler):
                         return self.reply(status)
                     save(DATA / "voices.json", json.dumps(items).encode())
                 info = dict(items=voices.catalog(DATA),
+                            playback=json.loads(session.read_text()) if session.exists() else {},
                             prefs=json.loads(prefs.read_text()) if prefs.exists() else {})
                 return self.reply(200, json.dumps(info).encode(), "application/json")
             if self.path != "/clip":
